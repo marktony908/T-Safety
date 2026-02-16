@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Shield, Mail, Lock, User, Phone, Eye, EyeOff, CheckCircle, Globe } from 'lucide-react';
 import toast from 'react-hot-toast';
-import ApiService from "../utils/api"; 
+import ApiService from "../utils/api";
 
 
 const Auth = ({ onLogin }) => {
@@ -258,7 +258,7 @@ const Auth = ({ onLogin }) => {
       }
 
       let response;
-      
+
       if (isLogin) {
         // Login
         response = await ApiService.login({
@@ -268,7 +268,7 @@ const Auth = ({ onLogin }) => {
       } else {
         // Register - get country details
         const selectedCountry = countries.find(c => c.code === formData.country);
-        
+
         if (!selectedCountry) {
           toast.error('Please select a valid country');
           setIsLoading(false);
@@ -305,8 +305,14 @@ const Auth = ({ onLogin }) => {
         joinedAt: response.user?.joinedAt || new Date().toISOString()
       };
 
-      toast.success(isLogin ? 'Login successful!' : 'Account created successfully!');
-      onLogin(userData);
+      if (isLogin) {
+        toast.success('Login successful!');
+        onLogin(userData);
+      } else {
+        toast.success('Account created successfully! Please sign in.');
+        setIsLogin(true);
+        setFormData(prev => ({ ...prev, password: '', confirmPassword: '' }));
+      }
 
     } catch (error) {
       console.error('Authentication error:', error);
@@ -326,7 +332,7 @@ const Auth = ({ onLogin }) => {
   const handlePhoneChange = (e) => {
     let value = e.target.value;
     const selectedCountry = countries.find(c => c.code === formData.country);
-    
+
     if (selectedCountry && !value.startsWith(selectedCountry.prefix)) {
       // Auto-add country prefix if not present
       if (value.startsWith('0')) {
@@ -335,7 +341,7 @@ const Auth = ({ onLogin }) => {
         value = selectedCountry.prefix + value;
       }
     }
-    
+
     setFormData({
       ...formData,
       phone: value
@@ -370,15 +376,15 @@ const Auth = ({ onLogin }) => {
                 T Safety
               </h1>
             </div>
-            
+
             <h2 className="text-3xl font-bold text-white mb-6">
               Your Personal Security Companion
             </h2>
-            
+
             <p className="text-xl text-slate-300 mb-8 leading-relaxed">
               Join thousands of users who trust T Safety to keep them protected with cutting-edge security technology.
             </p>
-            
+
             <div className="space-y-4">
               {features.map((feature, index) => (
                 <div key={index} className="flex items-center">
@@ -464,8 +470,8 @@ const Auth = ({ onLogin }) => {
                       >
                         <option value="" className="bg-slate-700 text-slate-400">Select your country</option>
                         {countries.map((country) => (
-                          <option 
-                            key={country.code} 
+                          <option
+                            key={country.code}
                             value={country.code}
                             className="bg-slate-700 text-white"
                           >

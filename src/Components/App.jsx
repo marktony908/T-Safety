@@ -45,41 +45,15 @@ function App() {
 
   const handleLogin = async (userData) => {
     try {
-      let response;
-      
-      if (userData.isLogin) {
-        response = await ApiService.login({
-          email: userData.email,
-          password: userData.password
-        });
-      } else {
-        response = await ApiService.register({
-          name: userData.name,
-          email: userData.email,
-          phone: userData.phone,
-          country: userData.country,
-          countryName: userData.countryName,
-          phonePrefix: userData.phonePrefix,
-          currency: userData.currency,
-          password: userData.password
-        });
-      }
-
-      setUser(response.user);
+      // User is already logged in via Auth component
+      setUser(userData);
       setIsLoggedIn(true);
-      
-      // Check if user needs to pay
-      if (!response.user.isPaid) {
-        setPaymentPlan('initial');
-        setShowPaymentModal(true);
-      } else {
-        setCurrentPage('dashboard');
-      }
+      setCurrentPage('dashboard');
 
-      toast.success(response.message);
       return { success: true };
     } catch (error) {
-      toast.error(error.message);
+      console.error('Login handler error:', error);
+      toast.error('Failed to initialize session');
       return { success: false, error: error.message };
     }
   };
@@ -136,8 +110,8 @@ function App() {
           return <Auth onLogin={handleLogin} />;
         }
         return (
-          <Dashboard 
-            user={user} 
+          <Dashboard
+            user={user}
             onUserUpdate={setUser}
             onShowPayment={(planType) => {
               setPaymentPlan(planType);
@@ -157,7 +131,7 @@ function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-800">
-      <Toaster 
+      <Toaster
         position="top-right"
         toastOptions={{
           duration: 4000,
@@ -168,17 +142,17 @@ function App() {
           }
         }}
       />
-      
-      <Navbar 
-        onNavigate={setCurrentPage} 
+
+      <Navbar
+        onNavigate={setCurrentPage}
         currentPage={currentPage}
         isLoggedIn={isLoggedIn}
         user={user}
         onLogout={handleLogout}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
       />
-      
-      <Sidebar 
+
+      <Sidebar
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         onNavigate={setCurrentPage}
@@ -187,7 +161,7 @@ function App() {
         user={user}
         onLogout={handleLogout}
       />
-      
+
       <main className="relative">
         {renderPage()}
       </main>

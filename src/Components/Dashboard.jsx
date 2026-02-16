@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  MapPin, 
-  Users, 
-  Home, 
-  Car, 
-  AlertTriangle, 
-  Plus, 
-  Edit, 
-  Trash2, 
-  Phone, 
+import {
+  MapPin,
+  Users,
+  Home,
+  Car,
+  AlertTriangle,
+  Plus,
+  Edit,
+  Trash2,
+  Phone,
   Mail,
   Shield,
   Activity,
@@ -30,6 +30,7 @@ import {
 import toast from 'react-hot-toast';
 import { sendEmergencyContactEmail, sendLocationAlert } from '../utils/emailService';
 import { getPricingForCountry, formatPrice } from '../utils/paymentService';
+import MapComponent from './MapComponent';
 
 const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
   const [emergencyContacts, setEmergencyContacts] = useState(user?.emergencyContacts || []);
@@ -39,9 +40,10 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
   const [homeMonitoring, setHomeMonitoring] = useState(true);
   const [vehicleSafety, setVehicleSafety] = useState(false);
   const [notifications, setNotifications] = useState(true);
-  const [currentLocation, setCurrentLocation] = useState('Unknown Location');
+  const [currentLocation, setCurrentLocation] = useState(null);
   const [batteryLevel, setBatteryLevel] = useState(96);
-  const [connectionStatus, setConnectionStatus] = useState('Connected');
+  // const [connectionStatus, setConnectionStatus] = useState('Connected'); // connectionStatus unused
+  const connectionStatus = 'Connected';
 
   const [newContact, setNewContact] = useState({
     name: '',
@@ -74,10 +76,9 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
-          // In a real app, you'd reverse geocode this
-          setCurrentLocation(`${position.coords.latitude.toFixed(4)}, ${position.coords.longitude.toFixed(4)}`);
+          setCurrentLocation(`${position.coords.latitude},${position.coords.longitude}`);
         },
-        (error) => {
+        () => {
           console.log('Location access denied');
         }
       );
@@ -95,7 +96,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
 
   const handleAddContact = async (e) => {
     e.preventDefault();
-    
+
     if (!user.isPaid) {
       toast.error('Please complete payment to add emergency contacts');
       onShowPayment('initial');
@@ -111,7 +112,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
     try {
       // Send email notification to the contact
       const emailResult = await sendEmergencyContactEmail(contact, user);
-      
+
       if (emailResult.success) {
         toast.success(`${newContact.name} has been notified via email`);
       } else {
@@ -120,7 +121,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
 
       const updatedContacts = [...emergencyContacts, contact];
       setEmergencyContacts(updatedContacts);
-      
+
       // Update user data
       const updatedUser = {
         ...user,
@@ -131,9 +132,10 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
 
       setNewContact({ name: '', phone: '', email: '', relationship: '' });
       setShowAddContact(false);
-      
+
       addNotification('success', `${newContact.name} added to emergency contacts`);
     } catch (error) {
+      console.error(error);
       toast.error('Failed to add contact. Please try again.');
     }
   };
@@ -145,12 +147,12 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
 
   const handleUpdateContact = (e) => {
     e.preventDefault();
-    const updatedContacts = emergencyContacts.map(contact => 
+    const updatedContacts = emergencyContacts.map(contact =>
       contact.id === editingContact.id ? { ...newContact } : contact
     );
-    
+
     setEmergencyContacts(updatedContacts);
-    
+
     // Update user data
     const updatedUser = {
       ...user,
@@ -158,10 +160,10 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
     };
     onUserUpdate(updatedUser);
     localStorage.setItem('tsafety_user', JSON.stringify(updatedUser));
-    
+
     setEditingContact(null);
     setNewContact({ name: '', phone: '', email: '', relationship: '' });
-    
+
     addNotification('success', `${newContact.name}'s information updated`);
     toast.success('Contact updated successfully');
   };
@@ -169,9 +171,9 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
   const handleDeleteContact = (id) => {
     const contact = emergencyContacts.find(c => c.id === id);
     const updatedContacts = emergencyContacts.filter(contact => contact.id !== id);
-    
+
     setEmergencyContacts(updatedContacts);
-    
+
     // Update user data
     const updatedUser = {
       ...user,
@@ -179,7 +181,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
     };
     onUserUpdate(updatedUser);
     localStorage.setItem('tsafety_user', JSON.stringify(updatedUser));
-    
+
     addNotification('info', `${contact.name} removed from emergency contacts`);
     toast.success('Contact removed successfully');
   };
@@ -213,6 +215,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
       toast.success('Location shared successfully');
       setLocationSharing(true);
     } catch (error) {
+      console.error(error);
       toast.error('Failed to share location');
     }
   };
@@ -234,6 +237,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
       addNotification('warning', 'Emergency alert sent to all contacts');
       toast.success('Emergency alert sent');
     } catch (error) {
+      console.error(error);
       toast.error('Failed to send emergency alert');
     }
   };
@@ -244,13 +248,13 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
       onShowPayment('initial');
       return;
     }
-    
+
     addNotification('info', 'Environment scan completed - All clear');
     toast.success('Environment scan completed');
   };
 
   const markAlertAsRead = (id) => {
-    setAlerts(alerts.map(alert => 
+    setAlerts(alerts.map(alert =>
       alert.id === id ? { ...alert, read: true } : alert
     ));
   };
@@ -272,7 +276,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
       color: locationSharing ? 'from-emerald-400 to-green-400' : 'from-gray-400 to-gray-500',
       bgColor: locationSharing ? 'bg-emerald-500/10' : 'bg-gray-500/10',
       borderColor: locationSharing ? 'border-emerald-500/20' : 'border-gray-500/20',
-      detail: currentLocation
+      detail: currentLocation ? 'Location tracked' : 'Finding location...'
     },
     {
       title: 'Home Security',
@@ -344,7 +348,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                 </p>
               </div>
             </div>
-            
+
             {/* System Status */}
             <div className="hidden lg:flex items-center space-x-4 bg-slate-800/30 backdrop-blur-lg p-4 rounded-2xl border border-slate-700/50">
               <div className="flex items-center text-slate-300">
@@ -419,16 +423,14 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                 </div>
                 <button
                   onClick={() => setLocationSharing(!locationSharing)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    locationSharing ? 'bg-emerald-500' : 'bg-slate-600'
-                  }`}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${locationSharing ? 'bg-emerald-500' : 'bg-slate-600'
+                    }`}
                 >
-                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    locationSharing ? 'translate-x-6' : 'translate-x-1'
-                  }`} />
+                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${locationSharing ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
                 </button>
               </div>
-              
+
               <div className="flex items-center justify-between p-4 bg-slate-700/20 rounded-xl">
                 <div>
                   <p className="text-white font-medium">Home Monitoring</p>
@@ -436,16 +438,14 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                 </div>
                 <button
                   onClick={() => setHomeMonitoring(!homeMonitoring)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    homeMonitoring ? 'bg-blue-500' : 'bg-slate-600'
-                  }`}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${homeMonitoring ? 'bg-blue-500' : 'bg-slate-600'
+                    }`}
                 >
-                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    homeMonitoring ? 'translate-x-6' : 'translate-x-1'
-                  }`} />
+                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${homeMonitoring ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
                 </button>
               </div>
-              
+
               <div className="flex items-center justify-between p-4 bg-slate-700/20 rounded-xl">
                 <div>
                   <p className="text-white font-medium">Vehicle Safety</p>
@@ -453,16 +453,14 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                 </div>
                 <button
                   onClick={() => setVehicleSafety(!vehicleSafety)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    vehicleSafety ? 'bg-purple-500' : 'bg-slate-600'
-                  }`}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${vehicleSafety ? 'bg-purple-500' : 'bg-slate-600'
+                    }`}
                 >
-                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    vehicleSafety ? 'translate-x-6' : 'translate-x-1'
-                  }`} />
+                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${vehicleSafety ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
                 </button>
               </div>
-              
+
               <div className="flex items-center justify-between p-4 bg-slate-700/20 rounded-xl">
                 <div>
                   <p className="text-white font-medium">Notifications</p>
@@ -470,13 +468,11 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                 </div>
                 <button
                   onClick={() => setNotifications(!notifications)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    notifications ? 'bg-emerald-500' : 'bg-slate-600'
-                  }`}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${notifications ? 'bg-emerald-500' : 'bg-slate-600'
+                    }`}
                 >
-                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    notifications ? 'translate-x-6' : 'translate-x-1'
-                  }`} />
+                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${notifications ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
                 </button>
               </div>
             </div>
@@ -534,13 +530,13 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                         </div>
                       </div>
                       <div className="flex space-x-2">
-                        <button 
+                        <button
                           onClick={() => handleEditContact(contact)}
                           className="text-slate-400 hover:text-emerald-400 p-2 rounded-lg hover:bg-slate-600/30 transition-all duration-200"
                         >
                           <Edit className="h-4 w-4" />
                         </button>
-                        <button 
+                        <button
                           onClick={() => handleDeleteContact(contact.id)}
                           className="text-slate-400 hover:text-red-400 p-2 rounded-lg hover:bg-slate-600/30 transition-all duration-200"
                         >
@@ -584,7 +580,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                         type="text"
                         placeholder="Full Name"
                         value={newContact.name}
-                        onChange={(e) => setNewContact({...newContact, name: e.target.value})}
+                        onChange={(e) => setNewContact({ ...newContact, name: e.target.value })}
                         className="bg-slate-600/50 border border-slate-500/50 rounded-xl px-4 py-3 text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all duration-200"
                         required
                       />
@@ -592,7 +588,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                         type="text"
                         placeholder="Relationship"
                         value={newContact.relationship}
-                        onChange={(e) => setNewContact({...newContact, relationship: e.target.value})}
+                        onChange={(e) => setNewContact({ ...newContact, relationship: e.target.value })}
                         className="bg-slate-600/50 border border-slate-500/50 rounded-xl px-4 py-3 text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all duration-200"
                         required
                       />
@@ -602,7 +598,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                         type="tel"
                         placeholder="Phone Number"
                         value={newContact.phone}
-                        onChange={(e) => setNewContact({...newContact, phone: e.target.value})}
+                        onChange={(e) => setNewContact({ ...newContact, phone: e.target.value })}
                         className="bg-slate-600/50 border border-slate-500/50 rounded-xl px-4 py-3 text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all duration-200"
                         required
                       />
@@ -610,7 +606,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                         type="email"
                         placeholder="Email Address"
                         value={newContact.email}
-                        onChange={(e) => setNewContact({...newContact, email: e.target.value})}
+                        onChange={(e) => setNewContact({ ...newContact, email: e.target.value })}
                         className="bg-slate-600/50 border border-slate-500/50 rounded-xl px-4 py-3 text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all duration-200"
                         required
                       />
@@ -651,13 +647,12 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
               </h2>
               <div className="space-y-4">
                 {quickActions.map((action, index) => (
-                  <button 
+                  <button
                     key={index}
                     onClick={action.action}
                     disabled={action.requiresPaid && !user?.isPaid}
-                    className={`w-full bg-gradient-to-r ${action.color} hover:shadow-lg text-white p-4 rounded-xl flex items-center justify-center transition-all duration-300 transform hover:scale-105 group ${
-                      action.requiresPaid && !user?.isPaid ? 'opacity-50 cursor-not-allowed' : ''
-                    }`}
+                    className={`w-full bg-gradient-to-r ${action.color} hover:shadow-lg text-white p-4 rounded-xl flex items-center justify-center transition-all duration-300 transform hover:scale-105 group ${action.requiresPaid && !user?.isPaid ? 'opacity-50 cursor-not-allowed' : ''
+                      }`}
                   >
                     <action.icon className="h-5 w-5 mr-3 group-hover:animate-pulse" />
                     <div className="text-left">
@@ -697,21 +692,19 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
               </h2>
               <div className="space-y-4">
                 {alerts.map((alert) => (
-                  <div 
-                    key={alert.id} 
-                    className={`flex items-start p-4 rounded-xl border transition-all duration-200 cursor-pointer ${
-                      alert.read 
-                        ? 'bg-slate-700/10 border-slate-600/10' 
-                        : 'bg-slate-700/20 border-slate-600/20 hover:border-slate-500/30'
-                    }`}
+                  <div
+                    key={alert.id}
+                    className={`flex items-start p-4 rounded-xl border transition-all duration-200 cursor-pointer ${alert.read
+                      ? 'bg-slate-700/10 border-slate-600/10'
+                      : 'bg-slate-700/20 border-slate-600/20 hover:border-slate-500/30'
+                      }`}
                     onClick={() => markAlertAsRead(alert.id)}
                   >
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center mr-3 flex-shrink-0 ${
-                      alert.type === 'success' ? 'bg-emerald-500/20 text-emerald-400' :
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center mr-3 flex-shrink-0 ${alert.type === 'success' ? 'bg-emerald-500/20 text-emerald-400' :
                       alert.type === 'info' ? 'bg-blue-500/20 text-blue-400' :
-                      alert.type === 'warning' ? 'bg-orange-500/20 text-orange-400' :
-                      'bg-red-500/20 text-red-400'
-                    }`}>
+                        alert.type === 'warning' ? 'bg-orange-500/20 text-orange-400' :
+                          'bg-red-500/20 text-red-400'
+                      }`}>
                       {alert.type === 'success' && <CheckCircle className="h-4 w-4" />}
                       {alert.type === 'info' && <Shield className="h-4 w-4" />}
                       {alert.type === 'warning' && <AlertCircle className="h-4 w-4" />}
@@ -731,6 +724,19 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Map Section */}
+        <div className="mt-8 mb-8">
+          <div className="bg-slate-800/30 backdrop-blur-lg p-6 rounded-3xl border border-slate-700/50 h-[400px]">
+            <h2 className="text-2xl font-bold text-white mb-6 flex items-center">
+              <MapPin className="h-7 w-7 mr-3 text-emerald-400" />
+              Live Location
+            </h2>
+            <div className="w-full h-[300px] rounded-2xl overflow-hidden">
+              <MapComponent location={currentLocation} />
             </div>
           </div>
         </div>
