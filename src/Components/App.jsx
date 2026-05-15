@@ -22,77 +22,61 @@ function App() {
 
   // Check for existing session on app load
   useEffect(() => {
-    const checkAuthStatus = async () => {
+    const initApp = async () => {
       try {
-        const token = localStorage.getItem('tsafety_token');
-        if (token) {
-          ApiService.setToken(token);
-          const response = await ApiService.getUserProfile();
+        // Fetch CSRF token first
+        await ApiService.fetchCsrfToken();
+
+        // Check session (cookies are sent automatically)
+        const response = await ApiService.getUserProfile();
+        if (response && response.user) {
           setUser(response.user);
           setIsLoggedIn(true);
           setCurrentPage('dashboard');
         }
       } catch (error) {
-        console.error('Auth check failed:', error);
-        ApiService.removeToken();
+        console.error('Initial session check failed:', error);
+        // Not logged in or session expired
       } finally {
         setIsLoading(false);
       }
     };
 
-    checkAuthStatus();
+    initApp();
   }, []);
 
-  const handleLogin = async (userData) => {
+  const handleLogin = (response) => {
+    setUser(response.user);
+    setIsLoggedIn(true);
+
+    // Check if user needs to pay
+    if (!response.user.isPaid) {
+      setPaymentPlan('initial');
+      setShowPaymentModal(true);
+    } else {
+      setCurrentPage('dashboard');
+    }
+
+    toast.success(response.message || 'Authentication successful');
+  };
+
+  const handleLogout = async () => {
     try {
-      let response;
-      
-      if (userData.isLogin) {
-        response = await ApiService.login({
-          email: userData.email,
-          password: userData.password
-        });
-      } else {
-        response = await ApiService.register({
-          name: userData.name,
-          email: userData.email,
-          phone: userData.phone,
-          country: userData.country,
-          countryName: userData.countryName,
-          phonePrefix: userData.phonePrefix,
-          currency: userData.currency,
-          password: userData.password
-        });
-      }
-
-      setUser(response.user);
-      setIsLoggedIn(true);
-      
-      // Check if user needs to pay
-      if (!response.user.isPaid) {
-        setPaymentPlan('initial');
-        setShowPaymentModal(true);
-      } else {
-        setCurrentPage('dashboard');
-      }
-
-      toast.success(response.message);
-      return { success: true };
+      await ApiService.logout();
+      setIsLoggedIn(false);
+      setUser(null);
+      setCurrentPage('home');
+      toast.success('Logged out successfully');
     } catch (error) {
-      toast.error(error.message);
-      return { success: false, error: error.message };
+      console.error('Logout failed:', error);
+      // Force logout anyway
+      setIsLoggedIn(false);
+      setUser(null);
+      setCurrentPage('home');
     }
   };
 
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    setUser(null);
-    setCurrentPage('home');
-    ApiService.removeToken();
-    toast.success('Logged out successfully');
-  };
-
-  const handlePaymentSuccess = async (paymentData) => {
+  const handlePaymentSuccess = async () => {
     try {
       // Refresh user data to get updated payment status
       const response = await ApiService.getUserProfile();
@@ -136,8 +120,8 @@ function App() {
           return <Auth onLogin={handleLogin} />;
         }
         return (
-          <Dashboard 
-            user={user} 
+          <Dashboard
+            user={user}
             onUserUpdate={setUser}
             onShowPayment={(planType) => {
               setPaymentPlan(planType);
@@ -157,7 +141,7 @@ function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-800">
-      <Toaster 
+      <Toaster
         position="top-right"
         toastOptions={{
           duration: 4000,
@@ -168,17 +152,17 @@ function App() {
           }
         }}
       />
-      
-      <Navbar 
-        onNavigate={setCurrentPage} 
+
+      <Navbar
+        onNavigate={setCurrentPage}
         currentPage={currentPage}
         isLoggedIn={isLoggedIn}
         user={user}
         onLogout={handleLogout}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
       />
-      
-      <Sidebar 
+
+      <Sidebar
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         onNavigate={setCurrentPage}
@@ -187,7 +171,7 @@ function App() {
         user={user}
         onLogout={handleLogout}
       />
-      
+
       <main className="relative">
         {renderPage()}
       </main>

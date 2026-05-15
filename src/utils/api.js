@@ -1,37 +1,47 @@
-const API_BASE_URL = 'http://localhost:5000/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 class ApiService {
   constructor() {
-    this.token = localStorage.getItem('tsafety_token');
+    // Token is now handled by HttpOnly cookies
+    this.csrfToken = null;
   }
 
   setToken(token) {
-    this.token = token;
-    localStorage.setItem('tsafety_token', token);
+    // No longer needed with cookies
   }
 
   removeToken() {
-    this.token = null;
-    localStorage.removeItem('tsafety_token');
+    // Logout handles cookie removal
+  }
+
+  async fetchCsrfToken() {
+    const response = await this.request('/csrf-token');
+    this.csrfToken = response.csrf_token;
+    return this.csrfToken;
   }
 
   async request(endpoint, options = {}) {
     const url = `${API_BASE_URL}${endpoint}`;
+
+    // Add CSRF token for non-GET requests
+    const method = options.method || 'GET';
+    const headers = { ...options.headers };
+    if (method !== 'GET' && this.csrfToken) {
+      headers['X-CSRF-Token'] = this.csrfToken;
+    }
+
     const config = {
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        ...options.headers,
+        ...headers,
       },
       ...options,
     };
 
-    if (this.token) {
-      config.headers.Authorization = `Bearer ${this.token}`;
-    }
-
     try {
       const response = await fetch(url, config);
-      
+
       // Handle cases where response is not JSON
       let data;
       const contentType = response.headers.get('content-type');
@@ -42,12 +52,26 @@ class ApiService {
       }
 
       if (!response.ok) {
-        throw new Error(data.error || data.message || `HTTP ${response.status}: ${response.statusText}`);
+        const error = new Error(data.error || data.message || `HTTP ${response.status}: ${response.statusText}`);
+        // Attach additional data to error object
+        Object.assign(error, data);
+        throw error;
       }
 
       return data;
     } catch (error) {
-      console.error('API request failed:', error);
+      if (error instanceof TypeError) {
+        // TypeError indicates network error, CORS error, or SW error
+        console.error('Network or CORS error detected:', error);
+        throw new Error('Network error: Could not reach the server. This may be due to a CORS issue or the server being offline.');
+      }
+
+      if (error.requireVerification) {
+        // Log but let the component handle this specific structured error
+        console.warn('Verification required for request:', url);
+      } else {
+        console.error('API request failed:', error);
+      }
       throw error;
     }
   }
@@ -57,7 +81,7 @@ class ApiService {
     // Validate required fields before sending
     const requiredFields = ['name', 'email', 'password', 'phone', 'country', 'countryName'];
     const missingFields = requiredFields.filter(field => !userData[field]);
-    
+
     if (missingFields.length > 0) {
       throw new Error(`Missing required fields: ${missingFields.join(', ')}`);
     }
@@ -79,11 +103,11 @@ class ApiService {
         currency: userData.currency
       }),
     });
-    
-    if (response.access_token) {
-      this.setToken(response.access_token);
+
+    if (response.token) {
+      this.setToken(response.token);
     }
-    
+
     return response;
   }
 
@@ -100,12 +124,44 @@ class ApiService {
         password: credentials.password
       }),
     });
-    
-    if (response.access_token) {
-      this.setToken(response.access_token);
-    }
-    
+
     return response;
+  }
+
+  async validateMfa(email, token, password) {
+    return this.request('/auth/mfa/validate', {
+      method: 'POST',
+      body: JSON.stringify({ email, token, password }),
+    });
+  }
+
+  async logout() {
+    return this.request('/auth/logout', { method: 'POST' });
+  }
+
+  async setupMfa() {
+    return this.request('/auth/mfa/setup', { method: 'POST' });
+  }
+
+  async verifyMfa(token) {
+    return this.request('/auth/mfa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async verifyEmail(email, otp) {
+    return this.request('/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp }),
+    });
+  }
+
+  async resendOtp(email) {
+    return this.request('/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
   }
 
   // User endpoints
@@ -152,6 +208,16 @@ class ApiService {
       method: 'POST',
       body: JSON.stringify(locationData),
     });
+  }
+
+  // Proxy endpoints for security
+  async getWeather(lat, lon) {
+    return this.request(`/weather?lat=${lat}&lon=${lon}`);
+  }
+
+  async getMapData(path, params) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/proxy/mapbox/${path}${query ? '?' + query : ''}`);
   }
 
   // Health check

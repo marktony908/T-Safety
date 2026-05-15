@@ -20,6 +20,27 @@ class Config:
     MAIL_USE_TLS = os.environ.get('MAIL_USE_TLS', 'true').lower() in ['true', 'on', '1']
     MAIL_USERNAME = os.environ.get('MAIL_USERNAME')
     MAIL_PASSWORD = os.environ.get('MAIL_PASSWORD')
+    
+    # Safety APIs
+    OPENWEATHER_API_KEY = os.environ.get('OPENWEATHER_API_KEY')
+    MAPBOX_ACCESS_TOKEN = os.environ.get('MAPBOX_ACCESS_TOKEN')
+    
+    # Security Configurations
+    RATELIMIT_DEFAULT = "200 per day;50 per hour"
+    RATELIMIT_STRATEGY = 'fixed-window'
+    WTF_CSRF_ENABLED = True
+    WTF_CSRF_SECRET_KEY = os.environ.get('CSRF_SECRET_KEY') or 'csrf-secret-key'
+    
+    # Talisman CSP (very restrictive, will be tuned later)
+    # Allows self, and required third-party CDNs/APIs
+    TALISMAN_CSP = {
+        'default-src': ["'self'"],
+        'script-src': ["'self'", "'unsafe-inline'", 'https://api.mapbox.com', 'https://cdnjs.cloudflare.com'],
+        'style-src': ["'self'", "'unsafe-inline'", 'https://api.mapbox.com', 'https://fonts.googleapis.com'],
+        'font-src': ["'self'", 'https://fonts.gstatic.com'],
+        'img-src': ["'self'", 'data:', 'https://api.mapbox.com', 'https://*.tile.openstreetmap.org'],
+        'connect-src': ["'self'", 'https://api.mapbox.com', 'https://api.openweathermap.org', 'https://events.mapbox.com']
+    }
 
 class DevelopmentConfig(Config):
     DEBUG = True

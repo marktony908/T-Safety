@@ -56,7 +56,7 @@ export const formatPrice = (amount, currencySymbol) => {
   return `${currencySymbol}${amount.toLocaleString()}`;
 };
 
-export const getPaymentMethodsForCountry = (_countryCode) => {
+export const getPaymentMethodsForCountry = () => {
   return Object.entries(PAYMENT_METHODS).map(([key, method]) => ({
     key,
     ...method

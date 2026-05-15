@@ -5,12 +5,10 @@ import {
 import {
   getPricingForCountry,
   formatPrice,
-  processPayment,
   getPaymentMethodsForCountry,
-  PAYMENT_METHODS,
-  sendConfirmationSMS
 } from '../utils/paymentService';
 import toast from 'react-hot-toast';
+import ApiService from '../utils/api';
 
 const PaymentModal = ({ isOpen, onClose, onSuccess, userCountry = 'KE', planType = 'initial' }) => {
   const [isProcessing, setIsProcessing] = useState(false);
@@ -83,8 +81,7 @@ const PaymentModal = ({ isOpen, onClose, onSuccess, userCountry = 'KE', planType
     setStep(2);
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     setIsProcessing(true);
     setStep(3);
 
@@ -103,13 +100,9 @@ const PaymentModal = ({ isOpen, onClose, onSuccess, userCountry = 'KE', planType
         } : null
       };
 
-      const result = await processPayment(paymentPayload);
+      const result = await ApiService.initiatePayment(paymentPayload);
 
       if (result.success) {
-        if (paymentData.phoneNumber) {
-          await sendConfirmationSMS(paymentData.phoneNumber, result.confirmationMessage);
-        }
-
         toast.success(result.message);
         onSuccess({
           transactionId: result.transactionId,
@@ -123,7 +116,7 @@ const PaymentModal = ({ isOpen, onClose, onSuccess, userCountry = 'KE', planType
         toast.error('Payment failed. Please try again.');
         setStep(2);
       }
-    } catch (error) {
+    } catch {
       toast.error('Payment processing error.');
       setStep(2);
     } finally {

@@ -11,9 +11,11 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.10",
+    "@types/mapbox-gl": "^3.4.1",
     "countries-list": "^3.1.1",
     "emailjs-com": "^3.2.0",
     "lucide-react": "^0.516.0",
+    "mapbox-gl": "^3.21.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-hot-toast": "^2.5.2"

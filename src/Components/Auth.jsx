@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Shield, Mail, Lock, User, Phone, Eye, EyeOff, CheckCircle, Globe } from 'lucide-react';
 import toast from 'react-hot-toast';
-import ApiService from "../utils/api"; 
+import ApiService from "../utils/api";
 
 
 const Auth = ({ onLogin }) => {
@@ -17,6 +17,11 @@ const Auth = ({ onLogin }) => {
     password: '',
     confirmPassword: ''
   });
+  const [showOTP, setShowOTP] = useState(false);
+  const [showMFAPrompt, setShowMFAPrompt] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [tempEmail, setTempEmail] = useState('');
 
   // Comprehensive list of countries with currency codes and phone prefixes
   const countries = [
@@ -258,17 +263,43 @@ const Auth = ({ onLogin }) => {
       }
 
       let response;
-      
-      if (isLogin) {
+
+      if (showOTP) {
+        // Verify Email
+        response = await ApiService.verifyEmail(tempEmail, otpCode);
+        toast.success('Email verified successfully!');
+      } else if (showMFAPrompt) {
+        // MFA Validation
+        response = await ApiService.validateMfa(tempEmail, mfaCode, formData.password);
+        toast.success('MFA verified successfully!');
+      } else if (isLogin) {
         // Login
-        response = await ApiService.login({
-          email: formData.email,
-          password: formData.password
-        });
+        try {
+          response = await ApiService.login({
+            email: formData.email,
+            password: formData.password
+          });
+
+          if (response.requiresMFA) {
+            setTempEmail(response.email || formData.email);
+            setShowMFAPrompt(true);
+            setIsLoading(false);
+            return;
+          }
+        } catch (error) {
+          if (error.requireVerification) {
+            setTempEmail(error.email || formData.email);
+            setShowOTP(true);
+            toast.success('Verification required. Code sent to your email.');
+            setIsLoading(false);
+            return;
+          }
+          throw error;
+        }
       } else {
         // Register - get country details
         const selectedCountry = countries.find(c => c.code === formData.country);
-        
+
         if (!selectedCountry) {
           toast.error('Please select a valid country');
           setIsLoading(false);
@@ -285,28 +316,19 @@ const Auth = ({ onLogin }) => {
           phonePrefix: selectedCountry.prefix,
           currency: selectedCountry.currency
         });
+
+        // Registration successful, switch to OTP mode
+        if (response.message && response.message.includes('verify')) {
+          setTempEmail(response.email || formData.email);
+          setShowOTP(true);
+          toast.success('Registration successful! Please check your email for the verification code.');
+          setIsLoading(false);
+          return;
+        }
       }
 
-      // Handle successful authentication
-      const selectedCountry = countries.find(c => c.code === formData.country);
-      const userData = {
-        id: response.user?.id || Date.now(),
-        name: response.user?.name || formData.name,
-        email: response.user?.email || formData.email,
-        phone: response.user?.phone || formData.phone,
-        country: response.user?.country || formData.country,
-        countryName: response.user?.countryName || selectedCountry?.name,
-        phonePrefix: response.user?.phonePrefix || selectedCountry?.prefix,
-        currency: response.user?.currency || selectedCountry?.currency,
-        isPaid: response.user?.isPaid || false,
-        subscriptionStatus: response.user?.subscriptionStatus || 'pending',
-        emergencyContacts: response.user?.emergencyContacts || [],
-        paymentHistory: response.user?.paymentHistory || [],
-        joinedAt: response.user?.joinedAt || new Date().toISOString()
-      };
-
-      toast.success(isLogin ? 'Login successful!' : 'Account created successfully!');
-      onLogin(userData);
+      toast.success(isLogin ? 'Login successful!' : 'Account verified successfully!');
+      onLogin(response);
 
     } catch (error) {
       console.error('Authentication error:', error);
@@ -326,7 +348,7 @@ const Auth = ({ onLogin }) => {
   const handlePhoneChange = (e) => {
     let value = e.target.value;
     const selectedCountry = countries.find(c => c.code === formData.country);
-    
+
     if (selectedCountry && !value.startsWith(selectedCountry.prefix)) {
       // Auto-add country prefix if not present
       if (value.startsWith('0')) {
@@ -335,7 +357,7 @@ const Auth = ({ onLogin }) => {
         value = selectedCountry.prefix + value;
       }
     }
-    
+
     setFormData({
       ...formData,
       phone: value
@@ -370,15 +392,15 @@ const Auth = ({ onLogin }) => {
                 T Safety
               </h1>
             </div>
-            
+
             <h2 className="text-3xl font-bold text-white mb-6">
               Your Personal Security Companion
             </h2>
-            
+
             <p className="text-xl text-slate-300 mb-8 leading-relaxed">
               Join thousands of users who trust T Safety to keep them protected with cutting-edge security technology.
             </p>
-            
+
             <div className="space-y-4">
               {features.map((feature, index) => (
                 <div key={index} className="flex items-center">
@@ -406,161 +428,206 @@ const Auth = ({ onLogin }) => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-6">
-              {!isLogin && (
-                <div>
-                  <label htmlFor="name" className="block text-sm font-medium text-slate-300 mb-2">
-                    Full Name
-                  </label>
-                  <div className="relative">
-                    <User className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
-                    <input
-                      type="text"
-                      id="name"
-                      name="name"
-                      value={formData.name}
-                      onChange={handleInputChange}
-                      className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
-                      placeholder="Enter your full name"
-                      required={!isLogin}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="email" className="block text-sm font-medium text-slate-300 mb-2">
-                  Email Address
-                </label>
-                <div className="relative">
-                  <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <input
-                    type="email"
-                    id="email"
-                    name="email"
-                    value={formData.email}
-                    onChange={handleInputChange}
-                    className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
-                    placeholder="Enter your email"
-                    required
-                  />
-                </div>
-              </div>
-
-              {!isLogin && (
+              {!showOTP ? (
                 <>
-                  <div>
-                    <label htmlFor="country" className="block text-sm font-medium text-slate-300 mb-2">
-                      Country
-                    </label>
-                    <div className="relative">
-                      <Globe className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400 z-10" />
-                      <select
-                        id="country"
-                        name="country"
-                        value={formData.country}
-                        onChange={handleInputChange}
-                        className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200 appearance-none cursor-pointer"
-                        required={!isLogin}
-                      >
-                        <option value="" className="bg-slate-700 text-slate-400">Select your country</option>
-                        {countries.map((country) => (
-                          <option 
-                            key={country.code} 
-                            value={country.code}
-                            className="bg-slate-700 text-white"
-                          >
-                            {country.name} ({country.prefix}) - {country.currency}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="absolute right-4 top-1/2 transform -translate-y-1/2 pointer-events-none">
-                        <svg className="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
+                  {!isLogin && (
+                    <div>
+                      <label htmlFor="name" className="block text-sm font-medium text-slate-300 mb-2">
+                        Full Name
+                      </label>
+                      <div className="relative">
+                        <User className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                        <input
+                          type="text"
+                          id="name"
+                          name="name"
+                          value={formData.name}
+                          onChange={handleInputChange}
+                          className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
+                          placeholder="Enter your full name"
+                          required={!isLogin}
+                        />
                       </div>
                     </div>
-                  </div>
+                  )}
 
                   <div>
-                    <label htmlFor="phone" className="block text-sm font-medium text-slate-300 mb-2">
-                      Phone Number
-                      {selectedCountry && (
-                        <span className="text-emerald-400 text-xs ml-2">
-                          ({selectedCountry.prefix})
-                        </span>
-                      )}
+                    <label htmlFor="email" className="block text-sm font-medium text-slate-300 mb-2">
+                      Email Address
                     </label>
                     <div className="relative">
-                      <Phone className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                      <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
                       <input
-                        type="tel"
-                        id="phone"
-                        name="phone"
-                        value={formData.phone}
-                        onChange={handlePhoneChange}
+                        type="email"
+                        id="email"
+                        name="email"
+                        value={formData.email}
+                        onChange={handleInputChange}
                         className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
-                        placeholder={selectedCountry ? `${selectedCountry.prefix}712345678` : "Enter your phone number"}
-                        required={!isLogin}
+                        placeholder="Enter your email"
+                        required
+                        disabled={isLogin ? false : false}
                       />
                     </div>
-                    {selectedCountry && (
-                      <p className="text-slate-400 text-xs mt-1">
-                        Format: {selectedCountry.prefix}XXXXXXXXX
-                      </p>
-                    )}
                   </div>
+
+                  {!isLogin && (
+                    <>
+                      <div>
+                        <label htmlFor="country" className="block text-sm font-medium text-slate-300 mb-2">
+                          Country
+                        </label>
+                        <div className="relative">
+                          <Globe className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400 z-10" />
+                          <select
+                            id="country"
+                            name="country"
+                            value={formData.country}
+                            onChange={handleInputChange}
+                            className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200 appearance-none cursor-pointer"
+                            required={!isLogin}
+                          >
+                            <option value="" className="bg-slate-700 text-slate-400">Select your country</option>
+                            {countries.map((country) => (
+                              <option
+                                key={country.code}
+                                value={country.code}
+                                className="bg-slate-700 text-white"
+                              >
+                                {country.name} ({country.prefix}) - {country.currency}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="absolute right-4 top-1/2 transform -translate-y-1/2 pointer-events-none">
+                            <svg className="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                            </svg>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="phone" className="block text-sm font-medium text-slate-300 mb-2">
+                          Phone Number
+                          {selectedCountry && (
+                            <span className="text-emerald-400 text-xs ml-2">
+                              ({selectedCountry.prefix})
+                            </span>
+                          )}
+                        </label>
+                        <div className="relative">
+                          <Phone className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                          <input
+                            type="tel"
+                            id="phone"
+                            name="phone"
+                            value={formData.phone}
+                            onChange={handlePhoneChange}
+                            className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
+                            placeholder={selectedCountry ? `${selectedCountry.prefix}712345678` : "Enter your phone number"}
+                            required={!isLogin}
+                          />
+                        </div>
+                        {selectedCountry && (
+                          <p className="text-slate-400 text-xs mt-1">
+                            Format: {selectedCountry.prefix}XXXXXXXXX
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <label htmlFor="password" className="block text-sm font-medium text-slate-300 mb-2">
+                      Password
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        id="password"
+                        name="password"
+                        value={formData.password}
+                        onChange={handleInputChange}
+                        className="w-full pl-12 pr-12 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
+                        placeholder="Enter your password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-4 top-1/2 transform -translate-y-1/2 text-slate-400 hover:text-slate-300"
+                      >
+                        {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {!isLogin && (
+                    <div>
+                      <label htmlFor="confirmPassword" className="block text-sm font-medium text-slate-300 mb-2">
+                        Confirm Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                        <input
+                          type={showConfirmPassword ? 'text' : 'password'}
+                          id="confirmPassword"
+                          name="confirmPassword"
+                          value={formData.confirmPassword}
+                          onChange={handleInputChange}
+                          className="w-full pl-12 pr-12 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
+                          placeholder="Confirm your password"
+                          required={!isLogin}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                          className="absolute right-4 top-1/2 transform -translate-y-1/2 text-slate-400 hover:text-slate-300"
+                        >
+                          {showConfirmPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </>
-              )}
-
-              <div>
-                <label htmlFor="password" className="block text-sm font-medium text-slate-300 mb-2">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    id="password"
-                    name="password"
-                    value={formData.password}
-                    onChange={handleInputChange}
-                    className="w-full pl-12 pr-12 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
-                    placeholder="Enter your password"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-4 top-1/2 transform -translate-y-1/2 text-slate-400 hover:text-slate-300"
-                  >
-                    {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                  </button>
-                </div>
-              </div>
-
-              {!isLogin && (
+              ) : (
                 <div>
-                  <label htmlFor="confirmPassword" className="block text-sm font-medium text-slate-300 mb-2">
-                    Confirm Password
+                  <div className="mb-6 text-center">
+                    <p className="text-slate-300 mb-2">We sent a 6-digit code to</p>
+                    <p className="text-white font-medium">{tempEmail}</p>
+                  </div>
+                  <label htmlFor="otp" className="block text-sm font-medium text-slate-300 mb-2">
+                    Verification Code
                   </label>
                   <div className="relative">
-                    <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                    <Shield className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
                     <input
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      id="confirmPassword"
-                      name="confirmPassword"
-                      value={formData.confirmPassword}
-                      onChange={handleInputChange}
-                      className="w-full pl-12 pr-12 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200"
-                      placeholder="Confirm your password"
-                      required={!isLogin}
+                      type="text"
+                      id="otp"
+                      name="otp"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value)}
+                      className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200 tracking-widest text-center text-xl"
+                      placeholder="000000"
+                      maxLength="6"
+                      required
                     />
+                  </div>
+                  <div className="text-center mt-4">
                     <button
                       type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-4 top-1/2 transform -translate-y-1/2 text-slate-400 hover:text-slate-300"
+                      onClick={async () => {
+                        try {
+                          await ApiService.resendOtp(tempEmail);
+                          toast.success('Verification code resent to your email');
+                        } catch (e) {
+                          toast.error('Failed to resend verification code');
+                        }
+                      }}
+                      className="text-emerald-400 text-sm hover:underline"
                     >
-                      {showConfirmPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                      Resend Code
                     </button>
                   </div>
                 </div>
@@ -569,15 +636,43 @@ const Auth = ({ onLogin }) => {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 disabled:from-slate-500 disabled:to-slate-600 text-white py-4 px-4 rounded-xl font-semibold transition-all duration-300 transform hover:scale-105 disabled:transform-none shadow-lg hover:shadow-emerald-500/25"
+                className="group relative w-full bg-gradient-to-r from-emerald-500 via-emerald-600 to-cyan-500 hover:from-emerald-400 hover:via-emerald-500 hover:to-cyan-400 disabled:from-slate-500 disabled:to-slate-600 text-white py-4 px-4 rounded-xl font-bold transition-all duration-300 transform hover:scale-[1.02] active:scale-95 disabled:transform-none shadow-lg hover:shadow-emerald-500/40"
               >
+                <div className="absolute inset-0 bg-white/10 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
                 {isLoading ? (
                   <div className="flex items-center justify-center">
-                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
-                    {isLogin ? 'Signing in...' : 'Creating account...'}
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-3"></div>
+                    <span>{isLogin ? 'Authenticating...' : 'Creating Account...'}</span>
+                  </div>
+                ) : showMFAPrompt ? (
+                  <div>
+                    <div className="mb-6 text-center">
+                      <p className="text-slate-300 mb-2">Multi-Factor Authentication</p>
+                      <p className="text-white font-medium">Enter your 6-digit authenticator code</p>
+                    </div>
+                    <label htmlFor="mfa" className="block text-sm font-medium text-slate-300 mb-2">
+                      MFA Code
+                    </label>
+                    <div className="relative">
+                      <Shield className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                      <input
+                        type="text"
+                        id="mfa"
+                        name="mfa"
+                        value={mfaCode}
+                        onChange={(e) => setMfaCode(e.target.value)}
+                        className="w-full pl-12 pr-4 py-4 bg-slate-700/50 border border-slate-600/50 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all duration-200 tracking-widest text-center text-xl"
+                        placeholder="000 000"
+                        maxLength="6"
+                        required
+                      />
+                    </div>
                   </div>
                 ) : (
-                  isLogin ? 'Sign In' : 'Create Account'
+                  <div className="flex items-center justify-center">
+                    <span>{showOTP ? 'Verify Email' : (showMFAPrompt ? 'Verify MFA' : (isLogin ? 'Sign In' : 'Get Started'))}</span>
+                    {!showOTP && !showMFAPrompt && <Shield className="ml-2 h-4 w-4 transform group-hover:rotate-12 transition-transform" />}
+                  </div>
                 )}
               </button>
             </form>
