@@ -56,11 +56,11 @@ export const formatPrice = (amount, currencySymbol) => {
   return `${currencySymbol}${amount.toLocaleString()}`;
 };
 
-export const getPaymentMethodsForCountry = (_countryCode) => {
-  return Object.entries(PAYMENT_METHODS).map(([key, method]) => ({
-    key,
-    ...method
-  }));
+export const getPaymentMethodsForCountry = (countryCode) => {
+  if (countryCode === 'KE') {
+    return [{ key: 'mpesa', ...PAYMENT_METHODS.mpesa }];
+  }
+  return [];
 };
 
 export const processMpesaPayment = (phoneNumber, amount, callback) => {

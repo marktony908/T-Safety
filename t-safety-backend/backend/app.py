@@ -1,3 +1,4 @@
+import time
 from flask import Flask, request, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
@@ -13,6 +14,7 @@ import json
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import smtplib
+import re, uuid
 
 load_dotenv()
 
@@ -74,6 +76,8 @@ class Payment(db.Model):
     plan_type = db.Column(db.String(20), nullable=False)  # 'initial' or 'monthly'
     status = db.Column(db.String(20), default='pending')  # 'pending', 'completed', 'failed'
     mpesa_checkout_request_id = db.Column(db.String(100), nullable=True)
+    mpesa_receipt = db.Column(db.String(30), nullable=True)
+    result_desc = db.Column(db.String(255), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     completed_at = db.Column(db.DateTime, nullable=True)
 
@@ -92,7 +96,21 @@ DARAJA_CONSUMER_KEY = os.getenv('DARAJA_CONSUMER_KEY')
 DARAJA_CONSUMER_SECRET = os.getenv('DARAJA_CONSUMER_SECRET')
 DARAJA_PASSKEY = os.getenv('DARAJA_PASSKEY')
 DARAJA_SHORTCODE = os.getenv('DARAJA_SHORTCODE', '174379')
-DARAJA_BASE_URL = 'https://sandbox.safaricom.co.ke'
+DARAJA_BASE_URL = os.getenv('DARAJA_BASE_URL', 'https://sandbox.safaricom.co.ke')
+DARAJA_CALLBACK_URL = os.getenv('DARAJA_CALLBACK_URL')
+
+PRICING_KES = {'initial': 1200, 'monthly': 72}
+
+def normalize_ke_phone(raw):
+    """Convert a Kenyan phone number to Safaricom's 254 format."""
+    digits = re.sub(r'\D', '', raw or '')
+    if len(digits) == 10 and digits.startswith('0'):
+        return '254' + digits[1:]
+    if len(digits) == 12 and digits.startswith('254'):
+        return digits
+    if len(digits) == 9 and digits.startswith(('7', '1')):
+        return '254' + digits
+    return None
 
 # Email Configuration
 SMTP_SERVER = os.getenv('SMTP_SERVER', 'smtp.gmail.com')
@@ -421,215 +439,202 @@ def delete_emergency_contact(contact_id):
 @app.route('/api/payments/initiate', methods=['POST'])
 @jwt_required()
 def initiate_payment():
+    user = db.session.get(User, get_jwt_identity())
+    data = request.get_json(silent=True) or {}
+
+    if data.get('method') != 'mpesa':
+        return jsonify({'error': 'Only M-Pesa is available right now'}), 400
+
+    plan_type = data.get('planType')
+    if plan_type not in PRICING_KES:
+        return jsonify({'error': 'Invalid plan'}), 400
+
+    phone = normalize_ke_phone(data.get('phoneNumber') or user.phone)
+    if not phone:
+        return jsonify({'error': 'Enter a valid Safaricom number'}), 400
+
+    if not DARAJA_CONSUMER_KEY or not DARAJA_CONSUMER_SECRET or not DARAJA_PASSKEY:
+        return jsonify({'error': 'M-Pesa gateway is not configured'}), 503
+    if not DARAJA_CALLBACK_URL:
+        return jsonify({'error': 'M-Pesa callback URL is not configured'}), 503
+
+    token = get_daraja_access_token()
+    if not token:
+        return jsonify({'error': 'Payment gateway unavailable'}), 502
+
+    payment = Payment(
+        user_id=user.id,
+        transaction_id=f"TXN{uuid.uuid4().hex[:12].upper()}",
+        amount=PRICING_KES[plan_type],
+        currency='KES',
+        payment_method='mpesa',
+        plan_type=plan_type,
+    )
+    db.session.add(payment)
+    db.session.commit()
+
+    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+    password = base64.b64encode(
+        f"{DARAJA_SHORTCODE}{DARAJA_PASSKEY}{timestamp}".encode()
+    ).decode()
+
+    payload = {
+        "BusinessShortCode": DARAJA_SHORTCODE,
+        "Password": password,
+        "Timestamp": timestamp,
+        "TransactionType": "CustomerPayBillOnline",
+        "Amount": int(payment.amount),
+        "PartyA": phone,
+        "PartyB": DARAJA_SHORTCODE,
+        "PhoneNumber": phone,
+        "CallBackURL": DARAJA_CALLBACK_URL,
+        "AccountReference": "T-Safety",
+        "TransactionDesc": "T-Safety fee",
+    }
+
     try:
-        user_id = get_jwt_identity()
-        user = User.query.get(user_id)
-        data = request.get_json()
-        
-        required_fields = ['amount', 'currency', 'planType', 'method']
-        for field in required_fields:
-            if field not in data:
-                return jsonify({'error': f'{field} is required'}), 400
-        
-        # Create payment record
-        payment = Payment(
-            user_id=user_id,
-            transaction_id=f"TXN{datetime.utcnow().strftime('%Y%m%d%H%M%S')}{user_id}",
-            amount=data['amount'],
-            currency=data['currency'],
-            payment_method=data['method'],
-            plan_type=data['planType']
+        resp = requests.post(
+            f"{DARAJA_BASE_URL}/mpesa/stkpush/v1/processrequest",
+            json=payload,
+            headers={'Authorization': f'Bearer {token}'},
+            timeout=30,
         )
-        
-        db.session.add(payment)
+        body = resp.json()
+    except Exception as exc:
+        payment.status = 'failed'
+        payment.result_desc = str(exc)[:255]
         db.session.commit()
-        
-        if data['method'] == 'mpesa':
-            # Initiate M-Pesa STK Push
-            access_token = get_daraja_access_token()
-            
-            if not access_token:
-                return jsonify({'error': 'Failed to get payment gateway access'}), 500
-            
-            # STK Push request
-            timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
-            password = base64.b64encode(f"{DARAJA_SHORTCODE}{DARAJA_PASSKEY}{timestamp}".encode()).decode()
-            
-            # Clean phone number (remove + and ensure it starts with 254)
-            phone_number = data.get('phoneNumber', user.phone).replace('+', '')
-            if phone_number.startswith('0'):
-                phone_number = '254' + phone_number[1:]
-            elif not phone_number.startswith('254'):
-                phone_number = '254' + phone_number
-            
-            stk_push_data = {
-                "BusinessShortCode": DARAJA_SHORTCODE,
-                "Password": password,
-                "Timestamp": timestamp,
-                "TransactionType": "CustomerPayBillOnline",
-                "Amount": int(data['amount']),
-                "PartyA": phone_number,
-                "PartyB": DARAJA_SHORTCODE,
-                "PhoneNumber": phone_number,
-                "CallBackURL": f"http://localhost:5000/api/payments/callback",
-                "AccountReference": f"T-Safety-{payment.transaction_id}",
-                "TransactionDesc": f"T-Safety {data['planType']} payment"
-            }
-            
-            headers = {
-                'Authorization': f'Bearer {access_token}',
-                'Content-Type': 'application/json'
-            }
-            
-            response = requests.post(
-                f"{DARAJA_BASE_URL}/mpesa/stkpush/v1/processrequest",
-                json=stk_push_data,
-                headers=headers
-            )
-            
-            if response.status_code == 200:
-                response_data = response.json()
-                payment.mpesa_checkout_request_id = response_data.get('CheckoutRequestID')
-                db.session.commit()
-                
-                return jsonify({
-                    'success': True,
-                    'message': 'Payment initiated successfully. Please check your phone for M-Pesa prompt.',
-                    'transactionId': payment.transaction_id,
-                    'checkoutRequestId': response_data.get('CheckoutRequestID')
-                }), 200
-            else:
-                payment.status = 'failed'
-                db.session.commit()
-                return jsonify({'error': 'Failed to initiate M-Pesa payment'}), 500
-        
-        else:
-            # For other payment methods, simulate success after 3 seconds
-            payment.status = 'completed'
-            payment.completed_at = datetime.utcnow()
-            
-            # Update user payment status
-            user.is_paid = True
-            user.subscription_status = 'active'
-            
-            db.session.commit()
-            
-            # Send confirmation email
-            email_subject = "T-Safety Payment Confirmation"
-            email_body = f"""
-            <html>
-            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-                <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-                    <h2 style="color: #10b981; text-align: center;">Payment Confirmation - T-Safety</h2>
-                    <p>Hello <strong>{user.name}</strong>,</p>
-                    <p>Your payment has been successfully processed!</p>
-                    
-                    <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
-                        <h3 style="color: #10b981; margin-top: 0;">Payment Details</h3>
-                        <p><strong>Transaction ID:</strong> {payment.transaction_id}</p>
-                        <p><strong>Amount:</strong> {payment.currency} {payment.amount}</p>
-                        <p><strong>Plan:</strong> {payment.plan_type.title()}</p>
-                        <p><strong>Status:</strong> ✅ Completed</p>
-                        <p><strong>Date:</strong> {payment.completed_at.strftime('%Y-%m-%d %H:%M:%S')} UTC</p>
-                    </div>
-                    
-                    <p>🎉 You now have full access to all T-Safety features including:</p>
-                    <ul>
-                        <li>Emergency contact management</li>
-                        <li>Real-time location sharing</li>
-                        <li>Safety alerts and notifications</li>
-                        <li>24/7 monitoring capabilities</li>
-                    </ul>
-                    
-                    <p>Thank you for choosing T-Safety to keep you and your loved ones safe!</p>
-                    <br>
-                    <p style="color: #6b7280;">Best regards,<br><strong>T-Safety Team</strong></p>
-                    
-                    <hr style="margin: 30px 0; border: none; border-top: 1px solid #e5e7eb;">
-                    <p style="font-size: 12px; color: #9ca3af; text-align: center;">
-                        This is an automated confirmation from T-Safety. Keep this email for your records.
-                    </p>
-                </div>
-            </body>
-            </html>
-            """
-            send_email(user.email, email_subject, email_body)
-            
-            return jsonify({
-                'success': True,
-                'message': 'Payment completed successfully',
-                'transactionId': payment.transaction_id,
-                'confirmationMessage': f'Confirmed payment of {payment.currency} {payment.amount} to T-Safety is successful. Transaction ID: {payment.transaction_id}'
-            }), 200
-        
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': 'Could not reach M-Pesa'}), 502
+
+    if resp.status_code == 200 and body.get('ResponseCode') == '0':
+        payment.mpesa_checkout_request_id = body.get('CheckoutRequestID')
+        db.session.commit()
+        return jsonify({
+            'success': True,
+            'message': 'Check your phone and enter your M-Pesa PIN.',
+            'transactionId': payment.transaction_id,
+            'checkoutRequestId': body.get('CheckoutRequestID'),
+        }), 200
+
+    payment.status = 'failed'
+    payment.result_desc = (
+        body.get('errorMessage') or body.get('ResponseDescription') or ''
+    )[:255]
+    db.session.commit()
+    return jsonify({'error': payment.result_desc or 'M-Pesa rejected the request'}), 400
 
 @app.route('/api/payments/callback', methods=['POST'])
 def payment_callback():
-    try:
-        data = request.get_json()
-        print(f"Payment callback received: {data}")
-        
-        # Process M-Pesa callback
-        if 'Body' in data and 'stkCallback' in data['Body']:
-            callback_data = data['Body']['stkCallback']
-            checkout_request_id = callback_data.get('CheckoutRequestID')
-            result_code = callback_data.get('ResultCode')
-            
-            payment = Payment.query.filter_by(mpesa_checkout_request_id=checkout_request_id).first()
-            
-            if payment:
-                if result_code == 0:  # Success
+    data = request.get_json(silent=True) or {}
+    cb = data.get('Body', {}).get('stkCallback')
+
+    if cb:
+        payment = Payment.query.filter_by(
+            mpesa_checkout_request_id=cb.get('CheckoutRequestID')
+        ).first()
+
+        if payment and payment.status == 'pending':
+            payment.result_desc = (cb.get('ResultDesc') or '')[:255]
+
+            if cb.get('ResultCode') == 0:
+                items = {
+                    item['Name']: item.get('Value')
+                    for item in cb.get('CallbackMetadata', {}).get('Item', [])
+                    if 'Name' in item
+                }
+                try:
+                    paid_amount = float(items.get('Amount', 0))
+                except (TypeError, ValueError):
+                    paid_amount = 0
+
+                if paid_amount >= float(payment.amount):
                     payment.status = 'completed'
                     payment.completed_at = datetime.utcnow()
-                    
-                    # Update user payment status
-                    user = User.query.get(payment.user_id)
-                    user.is_paid = True
-                    user.subscription_status = 'active'
-                    
-                    # Send confirmation email
-                    email_subject = "T-Safety Payment Confirmation"
-                    email_body = f"""
-                    <html>
-                    <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-                        <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
-                            <h2 style="color: #10b981; text-align: center;">Payment Confirmation - T-Safety</h2>
-                            <p>Hello <strong>{user.name}</strong>,</p>
-                            <p>Your M-Pesa payment has been successfully processed!</p>
-                            
-                            <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
-                                <h3 style="color: #10b981; margin-top: 0;">Payment Details</h3>
-                                <p><strong>Transaction ID:</strong> {payment.transaction_id}</p>
-                                <p><strong>Amount:</strong> {payment.currency} {payment.amount}</p>
-                                <p><strong>Plan:</strong> {payment.plan_type.title()}</p>
-                                <p><strong>Status:</strong> ✅ Completed</p>
-                                <p><strong>Payment Method:</strong> M-Pesa</p>
-                                <p><strong>Date:</strong> {payment.completed_at.strftime('%Y-%m-%d %H:%M:%S')} UTC</p>
-                            </div>
-                            
-                            <p>🎉 You now have full access to all T-Safety features!</p>
-                            <p>Thank you for choosing T-Safety!</p>
-                            <br>
-                            <p style="color: #6b7280;">Best regards,<br><strong>T-Safety Team</strong></p>
-                        </div>
-                    </body>
-                    </html>
-                    """
-                    send_email(user.email, email_subject, email_body)
-                    
-                else:  # Failed
+                    payment.mpesa_receipt = str(items.get('MpesaReceiptNumber') or '')[:30] or None
+                    user = db.session.get(User, payment.user_id)
+                    if user:
+                        user.is_paid = True
+                        user.subscription_status = 'active'
+                else:
                     payment.status = 'failed'
-                
-                db.session.commit()
-        
-        return jsonify({'message': 'Callback processed'}), 200
-        
+                    payment.result_desc = f"Underpaid: received {paid_amount}, expected {payment.amount}"[:255]
+            else:
+                payment.status = 'failed'
+
+            db.session.commit()
+
+    return jsonify({'ResultCode': 0, 'ResultDesc': 'Accepted'}), 200
+
+_last_stk_query = {}  # payment id -> time of last query, to avoid hammering Safaricom
+
+def query_stk_status(checkout_request_id):
+    """Ask Safaricom what happened to an STK push.
+    Returns (result_code, result_desc), or None if unknown / still processing."""
+    token = get_daraja_access_token()
+    if not token:
+        return None
+    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+    password = base64.b64encode(
+        f"{DARAJA_SHORTCODE}{DARAJA_PASSKEY}{timestamp}".encode()
+    ).decode()
+    payload = {
+        "BusinessShortCode": DARAJA_SHORTCODE,
+        "Password": password,
+        "Timestamp": timestamp,
+        "CheckoutRequestID": checkout_request_id,
+    }
+    try:
+        resp = requests.post(
+            f"{DARAJA_BASE_URL}/mpesa/stkpushquery/v1/query",
+            json=payload,
+            headers={'Authorization': f'Bearer {token}'},
+            timeout=30,
+        )
+        body = resp.json()
     except Exception as e:
-        print(f"Callback error: {e}")
-        return jsonify({'error': str(e)}), 500
+        print(f"STK query error: {e}")
+        return None
+    if 'ResultCode' not in body:
+        return None   # e.g. "transaction is being processed": keep waiting
+    try:
+        return int(body['ResultCode']), (body.get('ResultDesc') or '')
+    except (TypeError, ValueError):
+        return None
+
+
+@app.route('/api/payments/status/<checkout_request_id>', methods=['GET'])
+@jwt_required()
+def payment_status(checkout_request_id):
+    payment = Payment.query.filter_by(
+        mpesa_checkout_request_id=checkout_request_id,
+        user_id=get_jwt_identity()
+    ).first()
+    if not payment:
+        return jsonify({'error': 'Not found'}), 404
+
+    # Fallback for lost callbacks: ask Safaricom directly
+    if payment.status == 'pending' and payment.mpesa_checkout_request_id and payment.created_at:
+        age = (datetime.utcnow() - payment.created_at).total_seconds()
+        now = time.time()
+        last = _last_stk_query.get(payment.id, 0)
+        if age > 30 and now - last > 10:
+            _last_stk_query[payment.id] = now
+            result = query_stk_status(payment.mpesa_checkout_request_id)
+            if result is not None:
+                code, desc = result
+                payment.result_desc = desc[:255]
+                if code == 0:
+                    payment.status = 'completed'
+                    payment.completed_at = datetime.utcnow()
+                    user = db.session.get(User, payment.user_id)
+                    if user:
+                        user.is_paid = True
+                        user.subscription_status = 'active'
+                else:
+                    payment.status = 'failed'
+                db.session.commit()
+
+    return jsonify({'status': payment.status, 'message': payment.result_desc}), 200
 
 @app.route('/api/location/share', methods=['POST'])
 @jwt_required()

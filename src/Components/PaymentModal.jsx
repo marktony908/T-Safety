@@ -7,10 +7,25 @@ import {
   formatPrice,
   processPayment,
   getPaymentMethodsForCountry,
-  PAYMENT_METHODS,
   sendConfirmationSMS
 } from '../utils/paymentService';
+import ApiService from '../utils/api';
 import toast from 'react-hot-toast';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForPayment(checkoutRequestId) {
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(3000);
+    try {
+      const result = await ApiService.getPaymentStatus(checkoutRequestId);
+      if (result.status !== 'pending') return result;
+    } catch (error) {
+      console.error('Payment status check failed:', error);
+    }
+  }
+  return { status: 'timeout', message: 'Payment status is still pending. Please try again later.' };
+}
 
 const PaymentModal = ({ isOpen, onClose, onSuccess, userCountry = 'KE', planType = 'initial' }) => {
   const [isProcessing, setIsProcessing] = useState(false);
@@ -89,6 +104,41 @@ const PaymentModal = ({ isOpen, onClose, onSuccess, userCountry = 'KE', planType
     setStep(3);
 
     try {
+      if (selectedMethod === 'mpesa') {
+        if (userCountry !== 'KE') {
+          toast.error('M-Pesa is only available for Kenyan accounts.');
+          setStep(2);
+          return;
+        }
+
+        const initiated = await ApiService.initiatePayment({
+          method: 'mpesa',
+          planType,
+          phoneNumber: paymentData.phoneNumber
+        });
+        toast.success(initiated.message);
+
+        const result = await waitForPayment(initiated.checkoutRequestId);
+        if (result.status === 'completed') {
+          toast.success('Payment received!');
+          onSuccess({
+            transactionId: initiated.transactionId,
+            amount: planType === 'initial' ? 1200 : 72,
+            currency: 'KES',
+            planType,
+            method: 'mpesa'
+          });
+          onClose();
+        } else if (result.status === 'timeout') {
+          toast('Still waiting for M-Pesa confirmation. If you entered your PIN, your account will activate shortly. Check your M-Pesa SMS before trying again.');
+          onClose();
+        } else {
+          toast.error(result.message || 'Payment was not completed.');
+          setStep(2);
+        }
+        return;
+      }
+
       const paymentPayload = {
         method: selectedMethod,
         amount,

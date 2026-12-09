@@ -146,6 +146,10 @@ class ApiService {
     });
   }
 
+  async getPaymentStatus(checkoutRequestId) {
+    return this.request(`/payments/status/${encodeURIComponent(checkoutRequestId)}`);
+  }
+
   // Location endpoints
   async shareLocation(locationData) {
     return this.request('/location/share', {
