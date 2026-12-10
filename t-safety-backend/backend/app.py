@@ -199,7 +199,7 @@ def register():
         db.session.commit()
         
         # Create access token
-        access_token = create_access_token(identity=user.id)
+        access_token = create_access_token(identity=str(user.id))
         
         return jsonify({
             'message': 'User registered successfully',
@@ -238,7 +238,7 @@ def login():
         if not user or not check_password_hash(user.password_hash, data['password']):
             return jsonify({'error': 'Invalid credentials'}), 401
         
-        access_token = create_access_token(identity=user.id)
+        access_token = create_access_token(identity=str(user.id))
         
         # Get emergency contacts
         contacts = EmergencyContact.query.filter_by(user_id=user.id).all()
@@ -289,7 +289,7 @@ def login():
 @jwt_required()
 def get_emergency_contacts():
     try:
-        user_id = get_jwt_identity()
+        user_id = int(get_jwt_identity())
         contacts = EmergencyContact.query.filter_by(user_id=user_id).all()
         
         return jsonify({
@@ -310,7 +310,7 @@ def get_emergency_contacts():
 @jwt_required()
 def add_emergency_contact():
     try:
-        user_id = get_jwt_identity()
+        user_id = int(get_jwt_identity())
         user = User.query.get(user_id)
         
         if not user.is_paid:
@@ -386,7 +386,7 @@ def add_emergency_contact():
 @jwt_required()
 def update_emergency_contact(contact_id):
     try:
-        user_id = get_jwt_identity()
+        user_id = int(get_jwt_identity())
         contact = EmergencyContact.query.filter_by(id=contact_id, user_id=user_id).first()
         
         if not contact:
@@ -421,7 +421,7 @@ def update_emergency_contact(contact_id):
 @jwt_required()
 def delete_emergency_contact(contact_id):
     try:
-        user_id = get_jwt_identity()
+        user_id = int(get_jwt_identity())
         contact = EmergencyContact.query.filter_by(id=contact_id, user_id=user_id).first()
         
         if not contact:
@@ -439,7 +439,7 @@ def delete_emergency_contact(contact_id):
 @app.route('/api/payments/initiate', methods=['POST'])
 @jwt_required()
 def initiate_payment():
-    user = db.session.get(User, get_jwt_identity())
+    user = db.session.get(User, int(get_jwt_identity()))
     data = request.get_json(silent=True) or {}
 
     if data.get('method') != 'mpesa':
@@ -607,7 +607,7 @@ def query_stk_status(checkout_request_id):
 def payment_status(checkout_request_id):
     payment = Payment.query.filter_by(
         mpesa_checkout_request_id=checkout_request_id,
-        user_id=get_jwt_identity()
+        user_id=int(get_jwt_identity())
     ).first()
     if not payment:
         return jsonify({'error': 'Not found'}), 404
@@ -640,7 +640,7 @@ def payment_status(checkout_request_id):
 @jwt_required()
 def share_location():
     try:
-        user_id = get_jwt_identity()
+        user_id = int(get_jwt_identity())
         user = User.query.get(user_id)
         
         if not user.is_paid:
@@ -724,7 +724,7 @@ def share_location():
 @jwt_required()
 def get_user_profile():
     try:
-        user_id = get_jwt_identity()
+        user_id = int(get_jwt_identity())
         user = User.query.get(user_id)
         
         if not user:

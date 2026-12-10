@@ -174,6 +174,7 @@ const PaymentModal = ({ isOpen, onClose, onSuccess, userCountry = 'KE', planType
         setStep(2);
       }
     } catch (error) {
+      console.error('Payment error:', error);
       toast.error('Payment processing error.');
       setStep(2);
     } finally {

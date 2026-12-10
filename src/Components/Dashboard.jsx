@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   MapPin,
   Users,
@@ -31,6 +31,8 @@ import toast from 'react-hot-toast';
 import { sendEmergencyContactEmail, sendLocationAlert } from '../utils/emailService';
 import { getPricingForCountry, formatPrice } from '../utils/paymentService';
 import MapComponent from './MapComponent';
+import WeatherCard from './WeatherCard';
+import { fetchWeather } from '../utils/weatherService';
 
 const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
   const [emergencyContacts, setEmergencyContacts] = useState(user?.emergencyContacts || []);
@@ -197,6 +199,26 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
     setAlerts(prev => [newAlert, ...prev.slice(0, 4)]);
   };
 
+  // When weather loads, surface any new hazard in Recent Activity (once per alert type)
+  const notifiedWeatherAlerts = useRef(new Set());
+  const handleWeatherLoaded = useCallback((weather) => {
+    weather.alerts.forEach((alert) => {
+      if (notifiedWeatherAlerts.current.has(alert.title)) return;
+      notifiedWeatherAlerts.current.add(alert.title);
+      const type = alert.severity === 'danger' ? 'error' : 'warning';
+      setAlerts((prev) => [
+        {
+          id: Date.now() + Math.random(),
+          type,
+          message: `Weather: ${alert.title}. ${alert.message}`,
+          time: 'Just now',
+          read: false
+        },
+        ...prev.slice(0, 4)
+      ]);
+    });
+  }, []);
+
   const shareLocation = async () => {
     if (!user.isPaid) {
       toast.error('Please complete payment to use location sharing');
@@ -242,15 +264,37 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
     }
   };
 
-  const checkSurroundings = () => {
+  const checkSurroundings = async () => {
     if (!user.isPaid) {
       toast.error('Please complete payment to use environment scanning');
       onShowPayment('initial');
       return;
     }
 
-    addNotification('info', 'Environment scan completed - All clear');
-    toast.success('Environment scan completed');
+    if (!currentLocation) {
+      toast.error('Location not available yet. Please allow location access.');
+      return;
+    }
+
+    const loadingToast = toast.loading('Scanning your surroundings...');
+    try {
+      const [lat, lng] = currentLocation.split(',').map(Number);
+      const weather = await fetchWeather(lat, lng);
+      toast.dismiss(loadingToast);
+
+      if (weather.alerts.length === 0) {
+        addNotification('info', `Environment scan: ${weather.current.label}, ${Math.round(weather.current.temperature)}°C. No hazards detected.`);
+        toast.success('Environment scan completed - all clear');
+      } else {
+        const titles = weather.alerts.map((a) => a.title).join(', ');
+        addNotification('warning', `Environment scan: ${titles}`);
+        toast.error(`Heads up: ${titles}`);
+      }
+    } catch (error) {
+      toast.dismiss(loadingToast);
+      console.error(error);
+      toast.error('Could not complete environment scan');
+    }
   };
 
   const markAlertAsRead = (id) => {
@@ -679,6 +723,9 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
               )}
             </div>
 
+            {/* Weather */}
+            <WeatherCard location={currentLocation} onWeatherLoaded={handleWeatherLoaded} />
+
             {/* Recent Activity & Alerts */}
             <div className="bg-slate-800/30 backdrop-blur-lg p-8 rounded-3xl border border-slate-700/50">
               <h2 className="text-2xl font-bold text-white mb-6 flex items-center">
@@ -707,7 +754,7 @@ const Dashboard = ({ user, onUserUpdate, onShowPayment }) => {
                       }`}>
                       {alert.type === 'success' && <CheckCircle className="h-4 w-4" />}
                       {alert.type === 'info' && <Shield className="h-4 w-4" />}
-                      {alert.type === 'warning' && <AlertCircle className="h-4 w-4" />}
+                      {(alert.type === 'warning' || alert.type === 'error') && <AlertCircle className="h-4 w-4" />}
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className={`text-sm font-medium ${alert.read ? 'text-slate-400' : 'text-white'}`}>
